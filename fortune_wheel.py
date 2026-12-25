@@ -93,16 +93,6 @@ class App:
         settings=saved.get("settings",{}) if isinstance(saved.get("settings",{}),dict) else {}
     except (OSError,ValueError,TypeError): pass
     self.removed=[]; self.angle=0; self.spinning=False; self.last_sector=None; self.history=[]; self.action_undo=[]; self.tickfile=make_tick(); self.resultfile=make_result_sound()
-    self.voice_api=None; self.voice_open=False; self.voice_alias="fortuna_voice"
-    try:
-      self.voice_api=ctypes.windll.winmm.mciSendStringW
-      self.voice_api.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_uint,ctypes.c_void_p]
-      self.voice_api.restype=ctypes.c_uint
-      root=getattr(sys,"_MEIPASS",os.path.dirname(os.path.abspath(__file__)))
-      voice=os.path.abspath(os.path.join(root,"tusk_victory.mp3"))
-      self.voice_open=self.voice_api(f'open "{voice}" type mpegvideo alias {self.voice_alias}',None,0,None)==0
-    except Exception:
-      self.voice_api=None; self.voice_open=False
     self.pointer_base=self.make_pointer(); self.pointer_photo=None; self.pointer_kick_at=0; self.pointer_direction=1
     try:
       ctypes.windll.winmm.timeBeginPeriod(1); self.timer_resolution=True
@@ -112,9 +102,6 @@ class App:
     r.bind_all("<Control-KeyPress>",self.shortcut_dispatch)
     self.remove=tk.BooleanVar(value=bool(settings.get("remove_picked",False))); self.sound=tk.BooleanVar(value=bool(settings.get("click_sound",True))); self.build(); self.sync(); r.protocol("WM_DELETE_WINDOW",self.close)
  def close(self):
-    if self.voice_api and self.voice_open:
-      try: self.voice_api(f"stop {self.voice_alias}",None,0,None); self.voice_api(f"close {self.voice_alias}",None,0,None)
-      except Exception: pass
     if getattr(self,"timer_resolution",False):
       try: ctypes.windll.winmm.timeEndPeriod(1)
       except Exception: pass
@@ -122,12 +109,6 @@ class App:
  def play_result(self):
     if winsound:
       try: winsound.PlaySound(self.resultfile,winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
-      except Exception: pass
- def play_victory(self):
-    if self.voice_api and self.voice_open:
-      try:
-        self.voice_api(f"stop {self.voice_alias}",None,0,None)
-        self.voice_api(f"play {self.voice_alias} from 0",None,0,None)
       except Exception: pass
  def make_pointer(self):
     # Draw oversized, then downsample once for a clean, antialiased pointer.
@@ -337,13 +318,7 @@ class App:
       if self.history_box.size()>20:self.history_box.delete(20)
       if self.remove_on_spin: self.save_action(); self.removed.append(winner); del self.items[idx]; self.text.delete("1.0","end"); self.text.insert("1.0","\n".join(self.items)); self.restore.config(state="normal"); self.sync()
       else:self.spinbtn.config(state="normal" if len(self.items)>1 else "disabled")
-      if self.remove_on_spin:
-        if len(self.items)==1:
-          self.play_victory()
-        elif self.sound.get():
-          self.play_result()
-      else:
-        self.play_victory()
+      if self.sound.get(): self.play_result()
 
 if __name__=="__main__":
  root=tk.Tk(); App(root); root.mainloop()
