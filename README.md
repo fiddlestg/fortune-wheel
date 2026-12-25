@@ -10,6 +10,7 @@ A native Windows desktop app for choosing between options with a customizable sp
 - View spin results with the local Windows time.
 - Browse up to 50 recent list versions using the history rail: hover to preview a version and click to restore it.
 - Save a new list version after two seconds without non-whitespace changes.
+- Switch the interface between English and Russian; the selected language is saved between launches.
 - Use standard editing shortcuts: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A, Ctrl+Z, and Ctrl+Y.
 - Automatically save the current list and preferences between launches in `%APPDATA%\FortuneWheel\list.json`.
 

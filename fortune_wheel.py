@@ -7,6 +7,24 @@ except ImportError:
 
 BG="#11131b"; PANEL="#191c27"; CARD="#202431"; TXT="#f3f5fb"; MUTED="#9098aa"; ACCENT="#9585b9"; OUTLINE="#756a8b"
 PALETTE=["#79699d","#21a6a0","#f39b45","#e45c78","#4978e8","#ca9d35","#37a977","#d870a9"]
+TEXT={
+ "en":{
+  "list_title":"YOUR LIST","count":"{n} options on the wheel","dedupe":"Remove duplicates","clear":"Clear",
+  "remove_picked":"Remove picked option","restore_picked":"Restore removed","tick_sound":"Tick sound",
+  "spin":"SPIN","add_option":"Add another option","result_placeholder":"The result will appear here","history":"HISTORY",
+  "restore_hint":"Click to restore list","current_list":"CURRENT LIST","list_stamp":"LIST · {stamp}","old_version":"OLDER VERSION",
+  "need_two":"Add at least two\noptions","need_options":"Add options","spinning":"Spinning…",
+  "first_hint_title":"YOUR LAST 50 LISTS","first_hint_hover":"Hover a mark to preview a list","first_hint_click":"Click to restore selected list"
+ },
+ "ru":{
+  "list_title":"ВАШ СПИСОК","count":"{n} вариантов в колесе","dedupe":"Убрать повторы","clear":"Очистить",
+  "remove_picked":"Убирать выпавший вариант","restore_picked":"Вернуть выпавшие","tick_sound":"Звук щелчков",
+  "spin":"КРУТИТЬ","add_option":"Добавьте ещё вариант","result_placeholder":"Результат появится здесь","history":"ИСТОРИЯ",
+  "restore_hint":"ЛКМ — восстановить список","current_list":"ТЕКУЩИЙ СПИСОК","list_stamp":"СПИСОК · {stamp}","old_version":"СТАРАЯ ВЕРСИЯ",
+  "need_two":"Добавьте минимум\nдва варианта","need_options":"Добавьте варианты","spinning":"Крутим…",
+  "first_hint_title":"ЗДЕСЬ ХРАНЯТСЯ ПОСЛЕДНИЕ 50 СПИСКОВ","first_hint_hover":"Наведите на риску для предпросмотра","first_hint_click":"ЛКМ — восстановить выбранный список"
+ }
+}
 
 class RoundedButton(tk.Canvas):
  def __init__(self,parent,text,command,primary=False,small=False):
@@ -70,7 +88,7 @@ def make_result_sound():
 
 class App:
  def __init__(self,r):
-    self.r=r; r.title("Fortune Wheel · Колесо выбора"); r.geometry("1280x900"); r.minsize(980,720); r.configure(bg=BG)
+    self.r=r; r.title("Fortune Wheel"); r.geometry("1280x900"); r.minsize(980,720); r.configure(bg=BG)
     icon=os.path.join(getattr(sys,"_MEIPASS",os.path.dirname(os.path.abspath(__file__))),"fortune-wheel.ico")
     if os.path.exists(icon):
       try:
@@ -78,13 +96,15 @@ class App:
         self.window_icon=ImageTk.PhotoImage(Image.open(icon).convert("RGBA").resize((64,64),Image.Resampling.LANCZOS))
         r.iconphoto(True,self.window_icon)
       except tk.TclError: pass
-    self.items=["Пицца","Суши","Бургеры","Шаурма","Плов"]
+    self.items=["Pizza","Burger","Sushi","Pasta","Cake"]
     settings={}
     appdata=os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"),"AppData","Roaming")
     self.state_file=os.path.join(appdata,"FortuneWheel","list.json")
     legacy_state_file=os.path.join(appdata,"FortunaWheel","list.json")
     self.first_launch=not (os.path.exists(self.state_file) or os.path.exists(legacy_state_file))
-    self.list_history=[]; self.list_index=-1; self.history_job=None; self.applying_history=False; self.hover_index=None; self.hint_job=None; self.history_hover_job=None
+    saved_language=settings.get("language","ru")
+    self.language=saved_language if isinstance(saved_language,str) and saved_language in TEXT else "ru"; self.language_hover=None
+    self.list_history=[]; self.list_index=-1; self.history_job=None; self.applying_history=False; self.hover_index=None; self.hint_job=None; self.history_hover_job=None; self.first_launch_hint_active=False; self.result_state="placeholder"
     try:
       load_file=self.state_file if os.path.exists(self.state_file) else legacy_state_file
       with open(load_file,"r",encoding="utf-8") as f:
@@ -140,11 +160,51 @@ class App:
     d.polygon([sc(p) for p in ((23,45),(93,45),(58,119))],fill=ACCENT)
     d.ellipse(sc((41,21,76,48)),fill="#d9ccff",outline="#ffffff",width=2*s)
     return im.resize((48,60),Image.Resampling.LANCZOS)
+ def t(self,key,**values):
+    return TEXT[self.language][key].format(**values)
+ def refresh_language_switch(self):
+    for code,label in getattr(self,"language_labels",{}).items():
+      selected=code==self.language; hovered=code==self.language_hover
+      label.configure(fg=TXT if selected or hovered else MUTED,font=("Segoe UI",9,"bold" if selected else "normal"))
+ def language_hover_enter(self,code):
+    self.language_hover=code; self.refresh_language_switch()
+ def language_hover_leave(self):
+    self.language_hover=None; self.refresh_language_switch()
+ def set_language(self,code):
+    if code not in TEXT or code==self.language:return
+    self.language=code; self.language_hover=None; self.refresh_language_switch()
+    self.list_title_label.config(text=self.t("list_title"))
+    self.count.config(text=self.t("count",n=len(self.items)))
+    self.dedupe_button.config(text=self.t("dedupe")); self.clear_button.config(text=self.t("clear"))
+    self.remove_checkbox.label_text=self.t("remove_picked"); self.remove_checkbox.repaint()
+    self.restore.config(text=self.t("restore_picked"))
+    self.sound_checkbox.label_text=self.t("tick_sound"); self.sound_checkbox.repaint()
+    self.spinbtn.config(text=self.t("spin") if len(self.items)>1 else self.t("add_option"))
+    self.history_title.config(text=self.t("history"))
+    self.preview.itemconfigure(self.preview_hint,text=self.t("restore_hint"))
+    if self.first_launch_hint_active:
+      self.preview.itemconfigure(self.preview_title,text=self.t("first_hint_title"))
+      self.preview.itemconfigure(self.preview_lines[0],text=self.t("first_hint_hover"))
+      self.preview.itemconfigure(self.preview_lines[1],text=self.t("first_hint_click"))
+    elif self.hover_index is not None and self.preview.winfo_ismapped():
+      self.update_history_preview(self.hover_index)
+    if self.result_state=="placeholder": self.result.config(text=self.t("result_placeholder"))
+    elif self.result_state=="spinning": self.result.config(text=self.t("spinning"))
+    self.draw(); self.save_items()
  def build(self):
-    top=tk.Frame(self.r,bg=BG); top.pack(fill="x",padx=73,pady=(24,18))
+    top=tk.Frame(self.r,bg=BG); top.pack(fill="x",padx=73,pady=(18,12))
     heading=tk.Frame(top,bg=BG); heading.pack(side="left",fill="x",expand=True)
     tk.Label(heading,text="FORTUNE WHEEL",font=("Segoe UI",10,"bold"),fg=ACCENT,bg=BG).pack(anchor="w")
-    tk.Label(heading,text="Колесо выбора",font=("Segoe UI",28,"bold"),fg=TXT,bg=BG).pack(anchor="w",pady=(4,0))
+    language_bar=tk.Frame(top,bg=BG); language_bar.pack(side="right",anchor="ne",pady=(0,0))
+    self.language_labels={}
+    for code in ("en","ru"):
+      label=tk.Label(language_bar,text=code.upper(),font=("Segoe UI",9),fg=MUTED,bg=BG,cursor="hand2")
+      label.pack(side="left",padx=(0,5))
+      label.bind("<Enter>",lambda event, value=code:self.language_hover_enter(value))
+      label.bind("<Leave>",lambda event:self.language_hover_leave())
+      label.bind("<Button-1>",lambda event, value=code:self.set_language(value))
+      self.language_labels[code]=label
+    self.refresh_language_switch()
     body=tk.Frame(self.r,bg=BG); body.pack(fill="both",expand=True,padx=28,pady=(0,26))
     self.rail=tk.Canvas(body,width=38,bg=BG,highlightthickness=0); self.rail.pack(side="left",fill="y",padx=(0,7)); self.rail.bind("<Configure>",lambda e:self.draw_history_rail()); self.rail.bind("<Motion>",self.history_motion); self.rail.bind("<Leave>",self.history_leave); self.rail.bind("<Button-1>",self.history_click)
     self.preview=self.rounded_surface(self.r,CARD,height=236,radius=15,outline=OUTLINE,base_bg=PANEL)
@@ -153,10 +213,10 @@ class App:
     self.preview_title=self.preview.create_text(15,18,text="",fill=ACCENT,font=("Segoe UI",10,"bold"),anchor="w")
     self.preview_lines=[self.preview.create_text(15,44+i*17,text="",fill=TXT,font=("Segoe UI",9),anchor="w") for i in range(8)]
     self.preview_more=self.preview.create_text(15,184,text="",fill=TXT,font=("Segoe UI",9),anchor="w")
-    self.preview_hint=self.preview.create_text(15,211,text="ЛКМ — восстановить список",fill=MUTED,font=("Segoe UI",9),anchor="w")
+    self.preview_hint=self.preview.create_text(15,211,text=self.t("restore_hint"),fill=MUTED,font=("Segoe UI",9),anchor="w")
     left_surface=self.rounded_surface(body,PANEL,radius=15,outline=OUTLINE,base_bg=BG); left_surface.configure(width=320); left_surface.pack(side="left",fill="y",padx=(0,18))
     left=tk.Frame(left_surface,bg=PANEL); self.embed_surface(left_surface,left,inset=7); left.pack_propagate(False)
-    self.label(left,"ВАШ СПИСОК",12,ACCENT,True).pack(anchor="w",padx=20,pady=(20,10))
+    self.list_title_label=self.label(left,self.t("list_title"),12,ACCENT,True); self.list_title_label.pack(anchor="w",padx=20,pady=(20,10))
     self.text_surface=self.rounded_surface(left,CARD,height=238,radius=13); self.text_surface.pack(fill="x",padx=16)
     self.text=tk.Text(self.text_surface,bg=CARD,fg=TXT,insertbackground=TXT,selectbackground="#4d426b",relief="flat",font=("Segoe UI",12),padx=12,pady=10,wrap="word",height=11,undo=True,maxundo=-1); self.embed_surface(self.text_surface,self.text,inset=9); self.text.insert("1.0","\n".join(self.items)); self.text.bind("<KeyRelease>",lambda e:self.sync())
     tags=list(self.text.bindtags()); tags.insert(1,tags.pop(tags.index("all"))); self.text.bindtags(tuple(tags))
@@ -165,18 +225,19 @@ class App:
     self.list_back=self.btn(nav,"<",lambda:self.move_list(-1),small=True); self.list_back.grid(row=0,column=0,sticky="ew",padx=(0,4))
     self.list_forward=self.btn(nav,">",lambda:self.move_list(1),small=True); self.list_forward.grid(row=0,column=1,sticky="ew",padx=(4,0))
     row=tk.Frame(left,bg=PANEL); row.pack(fill="x",padx=16); row.columnconfigure(0,weight=1,uniform="actions"); row.columnconfigure(1,weight=1,uniform="actions")
-    self.btn(row,"Убрать повторы",self.dedupe).grid(row=0,column=0,sticky="ew",padx=(0,4)); self.btn(row,"Очистить",self.clear).grid(row=0,column=1,sticky="ew",padx=(4,0))
-    self.checkbox(left,"Убирать выпавший вариант",self.remove,self.sync).pack(anchor="w",padx=13,pady=(18,1))
-    self.restore=self.btn(left,"Вернуть выпавшие",self.undo); self.restore.pack(fill="x",padx=16,pady=4); self.restore.configure(state="disabled")
-    self.checkbox(left,"Звук щелчков",self.sound,self.settings_changed).pack(anchor="w",padx=13,pady=3)
+    self.dedupe_button=self.btn(row,self.t("dedupe"),self.dedupe); self.dedupe_button.grid(row=0,column=0,sticky="ew",padx=(0,4))
+    self.clear_button=self.btn(row,self.t("clear"),self.clear); self.clear_button.grid(row=0,column=1,sticky="ew",padx=(4,0))
+    self.remove_checkbox=self.checkbox(left,self.t("remove_picked"),self.remove,self.sync); self.remove_checkbox.pack(anchor="w",padx=13,pady=(18,1))
+    self.restore=self.btn(left,self.t("restore_picked"),self.undo); self.restore.pack(fill="x",padx=16,pady=4); self.restore.configure(state="disabled")
+    self.sound_checkbox=self.checkbox(left,self.t("tick_sound"),self.sound,self.settings_changed); self.sound_checkbox.pack(anchor="w",padx=13,pady=3)
     right_surface=self.rounded_surface(body,PANEL,radius=15,outline=OUTLINE,base_bg=BG); right_surface.pack(side="left",fill="both",expand=True)
     right=tk.Frame(right_surface,bg=PANEL); self.embed_surface(right_surface,right,inset=7)
     self.canvas=tk.Canvas(right,bg=PANEL,highlightthickness=0); self.canvas.pack(fill="both",expand=True,padx=10,pady=12); self.canvas.bind("<Configure>",lambda e:self.draw())
-    self.spinbtn=self.btn(right,"КРУТИТЬ",self.spin,primary=True); self.spinbtn.pack(pady=(0,12))
+    self.spinbtn=self.btn(right,self.t("spin"),self.spin,primary=True); self.spinbtn.pack(pady=(0,12))
     result_surface=self.rounded_surface(right,CARD,height=72,radius=14); result_surface.pack(fill="x",padx=26,pady=(0,8))
-    self.result=tk.Label(result_surface,text="Результат появится здесь",bg=CARD,fg=MUTED,font=("Segoe UI",14,"bold"),pady=10); self.embed_surface(result_surface,self.result,inset=7)
+    self.result=tk.Label(result_surface,text=self.t("result_placeholder"),bg=CARD,fg=MUTED,font=("Segoe UI",14,"bold"),pady=10); self.embed_surface(result_surface,self.result,inset=7)
     hist=tk.Frame(right,bg=PANEL); hist.pack(fill="x",padx=26,pady=(0,14))
-    self.label(hist,"ИСТОРИЯ",10,MUTED,True).pack(anchor="w",pady=(3,5))
+    self.history_title=self.label(hist,self.t("history"),10,MUTED,True); self.history_title.pack(anchor="w",pady=(3,5))
     hist_surface=self.rounded_surface(hist,CARD,height=92,radius=12); hist_surface.pack(fill="x")
     self.history_box=tk.Listbox(hist_surface,bg=CARD,fg=TXT,relief="flat",font=("Segoe UI",10),height=4,highlightthickness=0,selectbackground="#34394a"); self.embed_surface(hist_surface,self.history_box,inset=7)
  def rounded_surface(self,parent,color,height=0,radius=12,outline=None,base_bg=None):
@@ -196,17 +257,17 @@ class App:
  def label(self,p,t,s,c,b=False): return tk.Label(p,text=t,font=("Segoe UI",s,"bold" if b else "normal"),fg=c,bg=p.cget("bg"))
  def btn(self,p,t,cmd,small=False,primary=False): return RoundedButton(p,t,cmd,primary=primary,small=small)
  def checkbox(self,p,label,var,command):
-    box=tk.Canvas(p,width=310,height=38,bg=PANEL,highlightthickness=0,cursor="hand2")
+    box=tk.Canvas(p,width=310,height=38,bg=PANEL,highlightthickness=0,cursor="hand2"); box.label_text=label
     def paint():
       scale=3; im=Image.new("RGB",(930,114),PANEL); d=ImageDraw.Draw(im); col=ACCENT if var.get() else "#3a4050"
       d.rounded_rectangle((3,15,81,93),radius=22,fill=col)
       if var.get(): d.line([(22,55),(36,69),(63,38)],fill="#171323",width=9,joint="curve")
       try: font=ImageFont.truetype("segoeui.ttf",33)
       except OSError: font=ImageFont.load_default()
-      d.text((112,57),label,font=font,fill=TXT,anchor="lm")
+      d.text((112,57),box.label_text,font=font,fill=TXT,anchor="lm")
       im=im.resize((310,38),Image.Resampling.LANCZOS); box.photo=ImageTk.PhotoImage(im); box.delete("all"); box.create_image(0,0,anchor="nw",image=box.photo)
     def toggle(_=None): var.set(not var.get()); paint(); command()
-    box.bind("<Button-1>",toggle); var.trace_add("write",lambda *_:paint()); paint(); return box
+    box.bind("<Button-1>",toggle); var.trace_add("write",lambda *_:paint()); box.repaint=paint; paint(); return box
  def shortcut_undo(self,event=None):
     if self.action_undo: self.undo_action(); return "break"
     try: self.text.edit_undo(); self.sync()
@@ -256,7 +317,7 @@ class App:
     text,removed=self.action_undo.pop(); self.removed=removed; self.text.delete("1.0","end"); self.text.insert("1.0",text); self.restore.config(state="normal" if self.removed else "disabled"); self.sync()
  def sync(self):
     if not hasattr(self,"text"): return
-    self.items=[x.strip() for x in self.text.get("1.0","end-1c").splitlines() if x.strip()]; self.save_items(); self.count.config(text=f"{len(self.items)} вариантов в колесе"); self.spinbtn.config(state="normal" if len(self.items)>1 and not self.spinning else "disabled",text="КРУТИТЬ" if len(self.items)>1 else "Добавьте ещё вариант"); self.draw()
+    self.items=[x.strip() for x in self.text.get("1.0","end-1c").splitlines() if x.strip()]; self.save_items(); self.count.config(text=self.t("count",n=len(self.items))); self.spinbtn.config(state="normal" if len(self.items)>1 and not self.spinning else "disabled",text=self.t("spin") if len(self.items)>1 else self.t("add_option")); self.draw()
     self.update_list_nav(); self.draw_history_rail()
     if not self.applying_history:
       if self.history_job: self.r.after_cancel(self.history_job)
@@ -267,7 +328,7 @@ class App:
     try:
       os.makedirs(os.path.dirname(self.state_file),exist_ok=True)
       tmp=self.state_file+".tmp"
-      state={"items":self.items,"settings":{"remove_picked":bool(self.remove.get()),"click_sound":bool(self.sound.get())},"lists":self.list_history[-50:],"list_index":self.list_index}
+      state={"items":self.items,"settings":{"remove_picked":bool(self.remove.get()),"click_sound":bool(self.sound.get()),"language":self.language},"lists":self.list_history[-50:],"list_index":self.list_index}
       with open(tmp,"w",encoding="utf-8") as f: json.dump(state,f,ensure_ascii=False,indent=2)
       os.replace(tmp,self.state_file)
     except OSError: pass
@@ -307,7 +368,7 @@ class App:
       c.delete("all"); self.rail_items=[c.create_line(0,0,0,0,capstyle="round") for _ in range(n)]
     for i in range(n):
       y=self.rail_positions[i]; dist=abs(i-self.hover_index) if self.hover_index is not None else 99
-      length=7 if i==self.list_index and i!=self.hover_index else (28 if i==self.hover_index else max(7,round(7+12.6*math.exp(-max(0,dist-1)/1.15))) if self.hover_index is not None else 7)
+      length=7 if i==self.list_index and i!=self.hover_index else (25 if i==self.hover_index else max(7,round(7+11.34*math.exp(-max(0,dist-1)/1.15))) if self.hover_index is not None else 7)
       color=ACCENT if i==self.list_index or i==self.hover_index else "#353947"
       c.coords(self.rail_items[i],3,y,3+length,y); c.itemconfigure(self.rail_items[i],fill=color,width=3 if i==self.list_index or i==self.hover_index else 2)
  def history_index_at(self,y):
@@ -325,9 +386,9 @@ class App:
  def update_history_preview(self,i):
     entry=self.list_history[i]
     if i==self.list_index:
-      title="ТЕКУЩИЙ СПИСОК"
+      title=self.t("current_list")
     else:
-      title="СПИСОК · "+(entry.get("time") or "СТАРАЯ ВЕРСИЯ")
+      title=self.t("list_stamp",stamp=entry.get("time") or self.t("old_version"))
     self.preview.itemconfigure(self.preview_title,text=title)
     rows=[]
     for value in entry["items"][:8]:
@@ -358,7 +419,7 @@ class App:
       try:self.r.after_cancel(self.history_hover_job)
       except tk.TclError:pass
       self.history_hover_job=None
-    self.hover_index=None; self.draw_history_rail(); self.preview.place_forget()
+    self.hover_index=None; self.first_launch_hint_active=False; self.draw_history_rail(); self.preview.place_forget()
  def history_click(self,event):
     if self.list_history:
       i=self.history_index_at(event.y)
@@ -367,14 +428,15 @@ class App:
       self.update_history_preview(i)
  def show_first_launch_hint(self):
     self.history_hover(type("Event",(),{"y":12,"y_root":self.rail.winfo_rooty()+12})())
-    self.preview.itemconfigure(self.preview_title,text="ЗДЕСЬ ХРАНЯТСЯ ПОСЛЕДНИЕ 50 СПИСКОВ")
-    self.preview.itemconfigure(self.preview_lines[0],text="Наведи на риску для предпросмотра")
-    self.preview.itemconfigure(self.preview_lines[1],text="ЛКМ — восстановить выбранный список")
+    self.first_launch_hint_active=True
+    self.preview.itemconfigure(self.preview_title,text=self.t("first_hint_title"))
+    self.preview.itemconfigure(self.preview_lines[0],text=self.t("first_hint_hover"))
+    self.preview.itemconfigure(self.preview_lines[1],text=self.t("first_hint_click"))
     for item in self.preview_lines[2:]: self.preview.itemconfigure(item,text="")
     if self.hint_job:self.r.after_cancel(self.hint_job)
     self.hint_job=self.r.after(5000,self.history_leave)
  def set_items(self,v): self.text.delete("1.0","end"); self.text.insert("1.0",v); self.removed=[]; self.restore.config(state="disabled"); self.sync()
- def clear(self): self.save_action(); self.set_items(""); self.result.config(text="Результат появится здесь")
+ def clear(self): self.save_action(); self.set_items(""); self.result_state="placeholder"; self.result.config(text=self.t("result_placeholder"))
  def dedupe(self):
     self.save_action(); seen=set(); a=[]
     for x in self.text.get("1.0","end-1c").splitlines():
@@ -384,7 +446,7 @@ class App:
     if self.removed: self.save_action(); self.set_items("\n".join(self.items+self.removed)); self.removed=[]
  def draw(self):
     if not hasattr(self,"canvas"): return
-    c=self.canvas; w=max(c.winfo_width(),280); h=max(c.winfo_height(),280); d=max(180,min(w,h)-58); scale=2; key=(tuple(self.items),d)
+    c=self.canvas; w=max(c.winfo_width(),280); h=max(c.winfo_height(),280); d=max(180,min(w,h)-58); scale=2; key=(tuple(self.items),d,self.language if len(self.items)<2 else None)
     if getattr(self,"wheel_cache_key",None)!=key:
       size=d*scale; cx=cy=size/2; R=size/2-5*scale; base=Image.new("RGB",(size,size),PANEL); dr=ImageDraw.Draw(base)
       dr.ellipse((cx-R-7*scale,cy-R-7*scale,cx+R+7*scale,cy+R+7*scale),fill="#292538")
@@ -392,7 +454,7 @@ class App:
         dr.ellipse((cx-R,cy-R,cx+R,cy+R),fill="#293343",outline="#3b465b",width=3*scale)
         try: f=ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf",15*scale)
         except OSError: f=ImageFont.load_default()
-        dr.multiline_text((cx,cy),"Добавьте минимум\nдва варианта" if self.items else "Добавьте варианты",fill="#d6dced",font=f,anchor="mm",align="center",spacing=5*scale)
+        dr.multiline_text((cx,cy),self.t("need_two") if self.items else self.t("need_options"),fill="#d6dced",font=f,anchor="mm",align="center",spacing=5*scale)
       else:
         n=len(self.items); step=360/n; bounds=(cx-R,cy-R,cx+R,cy+R)
         for i,name in enumerate(self.items):
@@ -435,7 +497,7 @@ class App:
     c.coords(self.pointer_id,w/2-24,h/2+20-d/2-31); c.itemconfig(self.pointer_id,image=self.pointer_photo)
  def spin(self):
     if self.spinning or len(self.items)<2:return
-    self.spinning=True; self.spin_items=list(self.items); self.remove_on_spin=self.remove.get(); self.spin_index=secrets.randbelow(len(self.spin_items)); self.text.config(state="disabled"); self.spinbtn.config(state="disabled"); self.result.config(text="Крутим…",fg=MUTED); self.duration=4800
+    self.spinning=True; self.spin_items=list(self.items); self.remove_on_spin=self.remove.get(); self.spin_index=secrets.randbelow(len(self.spin_items)); self.text.config(state="disabled"); self.spinbtn.config(state="disabled"); self.result_state="spinning"; self.result.config(text=self.t("spinning"),fg=MUTED); self.duration=4800
     self.started=time.perf_counter(); self.last_frame=self.started; self.startangle=self.angle; step=360/len(self.spin_items); frac=.12+secrets.randbelow(761)/1000; target=(-((self.spin_index+frac)*step))%360; turns=5+secrets.randbelow(3); self.delta=turns*360+(target-self.startangle)%360; self.prev_sector=None; self.last_tick_at=0; self.frame()
  def frame(self):
     now=time.perf_counter(); t=min(1,(now-self.started)/(self.duration/1000)); ease=1-(1-t)**4; self.angle=(self.startangle+self.delta*ease)%360; sector=int(((-self.angle)%360)//(360/len(self.spin_items)))
@@ -448,7 +510,7 @@ class App:
     if t<1:
       elapsed=time.perf_counter()-now; self.r.after(max(1,round((self.frame_period-elapsed)*1000)),self.frame)
     else:
-      idx=self.spin_index; winner=self.spin_items[idx]; self.result.config(text="✦   "+winner+"   ✦",fg=TXT); self.spinning=False; self.text.config(state="normal")
+      idx=self.spin_index; winner=self.spin_items[idx]; self.result_state="winner"; self.result.config(text="✦   "+winner+"   ✦",fg=TXT); self.spinning=False; self.text.config(state="normal")
       from datetime import datetime
       stamp=datetime.now().strftime("%H:%M:%S")
       row=f"{stamp}   ·   {winner}"; self.history.insert(0,row); self.history_box.insert(0,row)
