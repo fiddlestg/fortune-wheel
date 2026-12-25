@@ -1,18 +1,21 @@
-# Fortuna Wheel
+# Fortune Wheel
 
-A native wheel-of-choice application built with Python and Tkinter.
+A native Windows desktop app for choosing between options with a customizable spinning wheel.
 
 ## Features
 
-- Enter options one per line, remove duplicates, and restore picked options.
-- Spin a smoothly animated wheel with colored sectors.
-- Optionally remove the selected option after each spin.
+- Enter options one per line, remove duplicates, or clear the list.
+- Spin a color-segmented wheel. At least two options are required to spin.
+- Optionally remove the selected option after each spin and restore removed options later.
+- View spin results with the local Windows time.
+- Browse up to 50 recent list versions using the history rail: hover to preview a version and click to restore it.
+- Save a new list version after two seconds without non-whitespace changes.
 - Use standard editing shortcuts: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A, Ctrl+Z, and Ctrl+Y.
-- Restore your option list and preferences between launches from `%APPDATA%\FortunaWheel\list.json`.
+- Automatically save the current list and preferences between launches in `%APPDATA%\FortuneWheel\list.json`.
 
 ## Build the Windows executable
 
-Requires Python with Tkinter and Pillow. Open PowerShell in the project directory and run:
+Requires Python with Tkinter, Pillow, and PyInstaller. Open PowerShell in the project directory and run:
 
 ```powershell
 python -m pip install --upgrade pillow pyinstaller
