@@ -104,7 +104,7 @@ class App:
     self.first_launch=not (os.path.exists(self.state_file) or os.path.exists(legacy_state_file))
     saved_language=settings.get("language","ru")
     self.language=saved_language if isinstance(saved_language,str) and saved_language in TEXT else "ru"; self.language_hover=None
-    self.list_history=[]; self.list_index=-1; self.history_job=None; self.applying_history=False; self.hover_index=None; self.hint_job=None; self.history_hover_job=None; self.first_launch_hint_active=False; self.result_state="placeholder"
+    self.list_history=[]; self.list_index=-1; self.history_job=None; self.applying_history=False; self.hover_index=None; self.hint_job=None; self.history_hover_job=None; self.hover_fade_job=None; self.hover_last_y=None; self.hover_last_time=None; self.hover_motion_level=0.0; self.hover_motion_at=0.0; self.first_launch_hint_active=False; self.result_state="placeholder"
     try:
       load_file=self.state_file if os.path.exists(self.state_file) else legacy_state_file
       with open(load_file,"r",encoding="utf-8") as f:
@@ -192,14 +192,14 @@ class App:
     elif self.result_state=="spinning": self.result.config(text=self.t("spinning"))
     self.draw(); self.save_items()
  def build(self):
-    top=tk.Frame(self.r,bg=BG); top.pack(fill="x",padx=73,pady=(18,12))
+    top=tk.Frame(self.r,bg=BG); top.pack(fill="x",padx=(73,28),pady=(18,12))
     heading=tk.Frame(top,bg=BG); heading.pack(side="left",fill="x",expand=True)
     tk.Label(heading,text="FORTUNE WHEEL",font=("Segoe UI",10,"bold"),fg=ACCENT,bg=BG).pack(anchor="w")
     language_bar=tk.Frame(top,bg=BG); language_bar.pack(side="right",anchor="ne",pady=(0,0))
     self.language_labels={}
     for code in ("en","ru"):
       label=tk.Label(language_bar,text=code.upper(),font=("Segoe UI",9),fg=MUTED,bg=BG,cursor="hand2")
-      label.pack(side="left",padx=(0,5))
+      label.pack(side="left",padx=(0,5) if code=="en" else 0)
       label.bind("<Enter>",lambda event, value=code:self.language_hover_enter(value))
       label.bind("<Leave>",lambda event:self.language_hover_leave())
       label.bind("<Button-1>",lambda event, value=code:self.set_language(value))
@@ -366,10 +366,13 @@ class App:
     start=(h-spacing*(n-1))/2; self.rail_positions=[start+i*spacing for i in range(n)]
     if len(getattr(self,"rail_items",[]))!=n:
       c.delete("all"); self.rail_items=[c.create_line(0,0,0,0,capstyle="round") for _ in range(n)]
+    now=time.perf_counter(); fade=self.hover_motion_level*math.exp(-max(0,now-self.hover_motion_at)*9)
+    normal=(0x35,0x39,0x47); accent=tuple(int(ACCENT[i:i+2],16) for i in (1,3,5)); strength=1-fade
+    hover_color="#"+"".join(f"{round(normal[j]+(accent[j]-normal[j])*strength):02x}" for j in range(3))
     for i in range(n):
       y=self.rail_positions[i]; dist=abs(i-self.hover_index) if self.hover_index is not None else 99
       length=7 if i==self.list_index and i!=self.hover_index else (25 if i==self.hover_index else max(7,round(7+11.34*math.exp(-max(0,dist-1)/1.15))) if self.hover_index is not None else 7)
-      color=ACCENT if i==self.list_index or i==self.hover_index else "#353947"
+      color=hover_color if i==self.hover_index else (ACCENT if i==self.list_index else "#353947")
       c.coords(self.rail_items[i],3,y,3+length,y); c.itemconfigure(self.rail_items[i],fill=color,width=3 if i==self.list_index or i==self.hover_index else 2)
  def history_index_at(self,y):
     return min(range(len(self.rail_positions)),key=lambda i:abs(self.rail_positions[i]-y)) if getattr(self,"rail_positions",[]) else 0
@@ -381,8 +384,26 @@ class App:
       self.history_hover_job=self.r.after(16,self.process_history_motion)
  def process_history_motion(self):
     self.history_hover_job=None
+    now=time.perf_counter(); y=self.pending_hover_y
+    previous_fade=self.hover_motion_level*math.exp(-max(0,now-self.hover_motion_at)*9)
+    if self.hover_last_y is not None and self.hover_last_time is not None:
+      speed=abs(y-self.hover_last_y)/max(.001,now-self.hover_last_time)
+      target_fade=min(1.0,speed/200)
+      self.hover_motion_level=previous_fade+(target_fade-previous_fade)*.75
+    else:
+      self.hover_motion_level=previous_fade
+    self.hover_motion_at=now; self.hover_last_y=y; self.hover_last_time=now
     event=type("Event",(),{"y":self.pending_hover_y,"y_root":self.pending_hover_root_y})()
     self.history_hover(event)
+    if self.hover_fade_job is None:
+      self.hover_fade_job=self.r.after(16,self.fade_hover_rail)
+ def fade_hover_rail(self):
+    self.hover_fade_job=None
+    if self.hover_index is None:return
+    self.draw_history_rail()
+    fade=self.hover_motion_level*math.exp(-max(0,time.perf_counter()-self.hover_motion_at)*9)
+    if fade>.015:self.hover_fade_job=self.r.after(16,self.fade_hover_rail)
+    else:self.hover_motion_level=0.0; self.draw_history_rail()
  def update_history_preview(self,i):
     entry=self.list_history[i]
     if i==self.list_index:
@@ -402,7 +423,8 @@ class App:
     i=self.history_index_at(event.y)
     changed=i!=self.hover_index
     if changed:
-      self.hover_index=i; self.draw_history_rail(); self.update_history_preview(i)
+      self.hover_index=i; self.update_history_preview(i)
+    self.draw_history_rail()
     if changed or not self.preview.winfo_ismapped():
       # Center the existing preview on this marker. Reuse the same Canvas and
       # coalesce pointer updates above to avoid creating overlapping windows.
@@ -419,7 +441,11 @@ class App:
       try:self.r.after_cancel(self.history_hover_job)
       except tk.TclError:pass
       self.history_hover_job=None
-    self.hover_index=None; self.first_launch_hint_active=False; self.draw_history_rail(); self.preview.place_forget()
+    if self.hover_fade_job is not None:
+      try:self.r.after_cancel(self.hover_fade_job)
+      except tk.TclError:pass
+      self.hover_fade_job=None
+    self.hover_index=None; self.hover_last_y=None; self.hover_last_time=None; self.hover_motion_level=0.0; self.first_launch_hint_active=False; self.draw_history_rail(); self.preview.place_forget()
  def history_click(self,event):
     if self.list_history:
       i=self.history_index_at(event.y)
