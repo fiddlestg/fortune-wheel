@@ -353,6 +353,7 @@ class App:
         self.first_launch = not (os.path.exists(self.state_file) or os.path.exists(legacy_state_file))
         self.language = 'ru'
         self.language_hover = None
+        self.history = []
         self.list_history = []
         self.list_index = -1
         self.history_job = None
@@ -381,6 +382,9 @@ class App:
                 settings = saved.get('settings', {}) if isinstance(saved.get('settings', {}), dict) else {}
                 saved_language = settings.get('language', 'ru')
                 self.language = saved_language if isinstance(saved_language, str) and saved_language in TEXT else 'ru'
+                spin_history = saved.get('spin_history', [])
+                if isinstance(spin_history, list):
+                    self.history = [row for row in spin_history if isinstance(row, str)][:100]
                 versions = saved.get('lists', [])
                 if isinstance(versions, list):
                     for entry in versions[-50:]:
@@ -401,7 +405,6 @@ class App:
         self.angle = 0
         self.spinning = False
         self.last_sector = None
-        self.history = []
         self.action_undo = []
         self.tickfile = make_tick()
         self.resultfile = make_result_sound()
@@ -687,6 +690,8 @@ class App:
 
         self.history_box.grid(row=0, column=0, sticky='nsew')
         self.history_scrollbar.grid(row=0, column=1, sticky='ns', padx=(2, 3), pady=3)
+        for row in self.history:
+            self.history_box.insert(tk.END, row)
 
         self.embed_surface(hist_surface, history_area, inset=7)
         self.r.after_idle(self.refresh_scrollbars)
@@ -1005,7 +1010,7 @@ class App:
         try:
             os.makedirs(os.path.dirname(self.state_file), exist_ok=True)
             tmp = self.state_file + '.tmp'
-            state = {'items': self.items, 'settings': {'remove_picked': bool(self.remove.get()), 'click_sound': bool(self.sound.get()), 'language': self.language}, 'lists': self.list_history[-50:], 'list_index': self.list_index}
+            state = {'items': self.items, 'settings': {'remove_picked': bool(self.remove.get()), 'click_sound': bool(self.sound.get()), 'language': self.language}, 'lists': self.list_history[-50:], 'list_index': self.list_index, 'spin_history': self.history[:100]}
             with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(state, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.state_file)
@@ -1406,10 +1411,11 @@ class App:
             stamp = datetime.now().strftime('%H:%M:%S')
             row = f'{stamp}   ·   {winner}'
             self.history.insert(0, row)
+            self.history = self.history[:100]
             self.history_box.insert(0, row)
             self.r.after_idle(self.refresh_scrollbars)
-            if self.history_box.size() > 20:
-                self.history_box.delete(20)
+            if self.history_box.size() > 100:
+                self.history_box.delete(100, tk.END)
             if self.remove_on_spin:
                 self.save_action()
                 self.removed.append(winner)
@@ -1427,6 +1433,7 @@ class App:
             if self.sound.get():
                 self.play_result()
             self.update_list_nav()
+            self.save_items()
 
 if __name__ == '__main__':
     root = tk.Tk()
