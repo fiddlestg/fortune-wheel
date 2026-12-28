@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 import wave
 
@@ -369,6 +370,12 @@ class App:
         self.hover_motion_at = 0.0
         self.first_launch_hint_active = False
         self.result_state = 'placeholder'
+        self.result_animation_job = None
+        self.result_animation_started = 0.0
+        self.result_animation_frame = 0
+        self.history_tooltip_job = None
+        self.history_tooltip_index = None
+        self.history_tooltip_value = None
         try:
             load_file = self.state_file if os.path.exists(self.state_file) else legacy_state_file
             with open(load_file, 'r', encoding='utf-8') as f:
@@ -442,6 +449,8 @@ class App:
 
     def close(self):
         # Cancel pending callbacks before saving and destroying the window.
+        self.stop_result_glow()
+        self.history_row_leave()
         for job_name in (
             'history_job',
             'save_job',
@@ -480,19 +489,62 @@ class App:
             except Exception:
                 pass
 
+    def stop_result_glow(self):
+        if self.result_animation_job is not None:
+            try:
+                self.r.after_cancel(self.result_animation_job)
+            except tk.TclError:
+                pass
+            self.result_animation_job = None
+        if hasattr(self, 'result_surface'):
+            self.result_surface.set_fill(CARD)
+            self.result.configure(bg=CARD)
+
+    def start_result_glow(self):
+        self.stop_result_glow()
+        if self.result_state != 'winner':
+            return
+        self.result_animation_started = time.perf_counter()
+        self.result_animation_frame = 0
+        self.animate_result_glow()
+
+    def animate_result_glow(self):
+        self.result_animation_job = None
+        if self.result_state != 'winner':
+            self.stop_result_glow()
+            return
+        now = time.perf_counter()
+        elapsed = now - self.result_animation_started
+        palette = ('#7139d8', '#2458de', '#087b87', '#174fd0', '#b72669', '#8426bb')
+        phase = (elapsed / 1.2) % 1.0
+        position = phase * len(palette)
+        index = int(position)
+        blend = position - index
+        blend = blend * blend * (3 - 2 * blend)
+        first = palette[index]
+        second = palette[(index + 1) % len(palette)]
+        channels = [
+            round(int(first[offset:offset + 2], 16) * (1 - blend)
+                  + int(second[offset:offset + 2], 16) * blend)
+            for offset in (1, 3, 5)
+        ]
+        color = '#{:02x}{:02x}{:02x}'.format(*channels)
+        self.result_surface.set_fill(color)
+        self.result.configure(bg=color)
+
+        self.result_animation_frame += 1
+        next_frame_at = self.result_animation_started + self.result_animation_frame / 25
+        delay_ms = max(1, round((next_frame_at - time.perf_counter()) * 1000))
+        self.result_animation_job = self.r.after(delay_ms, self.animate_result_glow)
+
     def make_pointer(self):
-        s = 3
-        # Draw oversized, then downsample once for a clean, antialiased pointer.
-        im = Image.new('RGBA', (126 * s, 156 * s), (0, 0, 0, 0))
+        s = 4
+        # A sharp, flat pointer with a clean darker-purple edge.
+        im = Image.new('RGBA', (48 * s, 60 * s), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
         sc = lambda xy: tuple((int(v * s) for v in xy))
-        d.rounded_rectangle(sc((20, 7, 106, 81)), radius=29 * s, fill='#292538')
-        d.polygon([sc(p) for p in ((21, 53), (105, 53), (63, 144))], fill='#292538')
-        d.rounded_rectangle(sc((15, 2, 101, 76)), radius=29 * s, fill='#f5f2ff', outline='#4c3a78', width=3 * s)
-        d.polygon([sc(p) for p in ((16, 48), (100, 48), (58, 139))], fill='#f5f2ff', outline='#4c3a78', width=2 * s)
-        d.rounded_rectangle(sc((22, 9, 94, 68)), radius=22 * s, fill=ACCENT)
-        d.polygon([sc(p) for p in ((23, 45), (93, 45), (58, 119))], fill=ACCENT)
-        d.ellipse(sc((41, 21, 76, 48)), fill='#d9ccff', outline='#ffffff', width=2 * s)
+        d.polygon([sc(p) for p in ((5, 2), (43, 2), (24, 46))], fill='#45405b')
+        d.polygon([sc(p) for p in ((10, 7), (38, 7), (24, 41))], fill=ACCENT)
         return im.resize((48, 60), Image.Resampling.LANCZOS)
 
     def t(self, key, **values):
@@ -529,6 +581,7 @@ class App:
         self.sound_checkbox.repaint()
         self.spinbtn.config(text=self.t('spin') if len(self.items) > 1 else self.t('add_option'))
         self.history_title.config(text=self.t('history'))
+        self.history_tooltip_title.config(text=self.t('history'))
         self.preview.itemconfigure(self.preview_hint, text=self.t('restore_hint'))
         if self.first_launch_hint_active:
             self.preview.itemconfigure(self.preview_title, text=self.t('first_hint_title'))
@@ -581,11 +634,12 @@ class App:
         left_surface.configure(width=320)
         left_surface.pack(side='left', fill='y', padx=(0, 18))
         left = tk.Frame(left_surface, bg=PANEL)
+        self.left_panel = left
         self.embed_surface(left_surface, left, inset=7)
         left.pack_propagate(False)
-        self.list_title_label = self.label(left, self.t('list_title'), 12, ACCENT, True)
+        self.list_title_label = self.label(left, self.t('list_title'), 10, MUTED, True)
         self.list_title_label.pack(anchor='w', padx=20, pady=(20, 10))
-        self.text_surface = self.rounded_surface(left, CARD, height=238, radius=13)
+        self.text_surface = self.rounded_surface(left, CARD, height=280, radius=13)
         self.text_surface.pack(fill='x', padx=16)
 
         text_area = tk.Frame(self.text_surface, bg=CARD, bd=0, highlightthickness=0)
@@ -641,31 +695,12 @@ class App:
         self.dedupe_button.grid(row=0, column=0, sticky='ew', padx=(0, 4))
         self.clear_button = self.btn(row, self.t('clear'), self.clear)
         self.clear_button.grid(row=0, column=1, sticky='ew', padx=(4, 0))
-        self.remove_checkbox = self.checkbox(left, self.t('remove_picked'), self.remove, self.sync)
-        self.remove_checkbox.pack(anchor='w', padx=13, pady=(18, 1))
-        self.restore = self.btn(left, self.t('restore_picked'), self.undo)
-        self.restore.pack(fill='x', padx=16, pady=4)
-        self.restore.configure(state='disabled')
-        self.sound_checkbox = self.checkbox(left, self.t('tick_sound'), self.sound, self.settings_changed)
-        self.sound_checkbox.pack(anchor='w', padx=13, pady=3)
-        right_surface = self.rounded_surface(body, PANEL, radius=15, outline=OUTLINE, base_bg=BG)
-        right_surface.pack(side='left', fill='both', expand=True)
-        right = tk.Frame(right_surface, bg=PANEL)
-        self.embed_surface(right_surface, right, inset=7)
-        self.canvas = tk.Canvas(right, bg=PANEL, highlightthickness=0)
-        self.canvas.pack(fill='both', expand=True, padx=10, pady=12)
-        self.canvas.bind('<Configure>', lambda e: self.draw())
-        self.spinbtn = self.btn(right, self.t('spin'), self.spin, primary=True)
-        self.spinbtn.pack(pady=(0, 12))
-        result_surface = self.rounded_surface(right, CARD, height=72, radius=14)
-        result_surface.pack(fill='x', padx=26, pady=(0, 8))
-        self.result = tk.Label(result_surface, text=self.t('result_placeholder'), bg=CARD, fg=MUTED, font=('Segoe UI', 14, 'bold'), pady=10)
-        self.embed_surface(result_surface, self.result, inset=7)
-        hist = tk.Frame(right, bg=PANEL)
-        hist.pack(fill='x', padx=26, pady=(0, 14))
+
+        hist = tk.Frame(left, bg=PANEL)
+        hist.pack(fill='x', padx=16, pady=(14, 14))
         self.history_title = self.label(hist, self.t('history'), 10, MUTED, True)
-        self.history_title.pack(anchor='w', pady=(3, 5))
-        hist_surface = self.rounded_surface(hist, CARD, height=92, radius=12)
+        self.history_title.pack(anchor='w', padx=4, pady=(0, 5))
+        hist_surface = self.rounded_surface(hist, CARD, height=280, radius=12)
         hist_surface.pack(fill='x')
         history_area = tk.Frame(hist_surface, bg=CARD, bd=0, highlightthickness=0)
         history_area.grid_rowconfigure(0, weight=1)
@@ -677,7 +712,7 @@ class App:
             fg=TXT,
             relief='flat',
             font=('Segoe UI', 10),
-            height=4,
+            height=10,
             highlightthickness=0,
             selectbackground='#34394a',
             activestyle='none',
@@ -690,11 +725,90 @@ class App:
 
         self.history_box.grid(row=0, column=0, sticky='nsew')
         self.history_scrollbar.grid(row=0, column=1, sticky='ns', padx=(2, 3), pady=3)
-        for row in self.history:
-            self.history_box.insert(tk.END, row)
+        for history_row in self.history:
+            self.history_box.insert(tk.END, history_row)
+        self.history_box.bind('<Motion>', self.history_row_motion)
+        self.history_box.bind('<Leave>', self.history_row_leave)
 
         self.embed_surface(hist_surface, history_area, inset=7)
+        self.history_surface = hist_surface
+        left.bind('<Configure>', self.resize_left_cards, add='+')
+
+        self.history_measure_font = tkfont.Font(self.r, font=('Segoe UI', 10))
+        self.history_tooltip = self.rounded_surface(
+            self.r, CARD, height=68, radius=15, outline=OUTLINE, base_bg=PANEL
+        )
+        tooltip_content = tk.Frame(self.history_tooltip, bg=CARD)
+        self.history_tooltip_title = tk.Label(
+            tooltip_content, text=self.t('history'), font=('Segoe UI', 10, 'bold'),
+            fg=ACCENT, bg=CARD, anchor='w'
+        )
+        self.history_tooltip_title.pack(anchor='w', pady=(0, 3))
+        self.history_tooltip_text = tk.Label(
+            tooltip_content, text='', font=('Segoe UI', 9), fg=TXT, bg=CARD,
+            anchor='w', justify='left'
+        )
+        self.history_tooltip_text.pack(fill='x')
+        self.embed_surface(self.history_tooltip, tooltip_content, inset=12)
+        self.history_tooltip.place_forget()
+
+        right_surface = self.rounded_surface(body, PANEL, radius=15, outline=OUTLINE, base_bg=BG)
+        right_surface.pack(side='left', fill='both', expand=True)
+        right = tk.Frame(right_surface, bg=PANEL)
+        self.embed_surface(right_surface, right, inset=7)
+        self.canvas = tk.Canvas(right, bg=PANEL, highlightthickness=0)
+        self.canvas.pack(fill='both', expand=True, padx=10, pady=12)
+        self.canvas.bind('<Configure>', lambda e: self.draw())
+        self.canvas.bind('<Button-1>', self.click_wheel)
+        self.spinbtn = self.btn(right, self.t('spin'), self.spin, primary=True)
+        self.spinbtn.pack(pady=(0, 16))
+        self.result_surface = self.rounded_surface(right, CARD, height=72, radius=14)
+        self.result_surface.pack(fill='x', padx=26, pady=(0, 8))
+        self.result = tk.Label(self.result_surface, text=self.t('result_placeholder'), bg=CARD, fg=MUTED, font=('Segoe UI', 14, 'bold'), pady=10)
+        self.embed_surface(self.result_surface, self.result, inset=7)
+        settings = tk.Frame(right, bg=PANEL)
+        settings.pack(fill='x', padx=26, pady=(0, 14))
+        settings.columnconfigure(0, weight=1, uniform='wheel-settings')
+        settings.columnconfigure(1, weight=1, uniform='wheel-settings')
+        self.remove_checkbox = self.checkbox(settings, self.t('remove_picked'), self.remove, self.sync)
+        self.sound_checkbox = self.checkbox(settings, self.t('tick_sound'), self.sound, self.settings_changed)
+        self.restore = self.btn(settings, self.t('restore_picked'), self.undo)
+        self.restore.configure(state='disabled')
+        self.settings_panel = settings
+        self.settings_wide_layout = None
+        settings.bind('<Configure>', self.layout_settings_panel)
+        self.layout_settings_panel()
         self.r.after_idle(self.refresh_scrollbars)
+
+    def layout_settings_panel(self, _event=None):
+        wide = self.settings_panel.winfo_width() >= 640
+        if wide == self.settings_wide_layout:
+            return
+        self.settings_wide_layout = wide
+        if wide:
+            self.remove_checkbox.grid(row=0, column=0, sticky='w')
+            self.sound_checkbox.grid(row=0, column=1, sticky='w')
+            self.restore.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(3, 0))
+        else:
+            self.remove_checkbox.grid(row=0, column=0, columnspan=2, sticky='w')
+            self.restore.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(3, 0))
+            self.sound_checkbox.grid(row=2, column=0, columnspan=2, sticky='w', pady=(2, 0))
+
+    def resize_left_cards(self, _event=None):
+        panel_height = self.left_panel.winfo_height()
+        if panel_height <= 1:
+            return
+        card_height = max(180, min(280, (panel_height - 224) // 2))
+        self.text_surface.configure(height=card_height)
+        self.history_surface.configure(height=card_height)
+
+    def click_wheel(self, event):
+        if len(self.items) < 2 or not hasattr(self, 'wheel_hitbox'):
+            return
+        cx, cy, radius = self.wheel_hitbox
+        if (event.x - cx) ** 2 + (event.y - cy) ** 2 <= radius ** 2:
+            self.spin()
+            return 'break'
 
     def configure_scrollbar_style(self):
         style = ttk.Style(self.r)
@@ -803,14 +917,23 @@ class App:
     def rounded_surface(self, parent, color, height=0, radius=12, outline=None, base_bg=None):
         bg = base_bg or parent.cget('bg')
         surface = tk.Canvas(parent, bg=bg, highlightthickness=0, bd=0, height=height)
+        fill_color = color
+        outline_color = outline
+        outline_width = 1
 
-        def paint(event):
-            w = max(1, event.width)
-            h = max(1, event.height)
+        def paint(event=None):
+            w = max(1, event.width if event is not None else surface.winfo_width())
+            h = max(1, event.height if event is not None else surface.winfo_height())
             scale = 2
             im = Image.new('RGB', (w * scale, h * scale), bg)
             d = ImageDraw.Draw(im)
-            d.rounded_rectangle((0, 0, w * scale - 1, h * scale - 1), radius=radius * scale, fill=color, outline=outline, width=scale if outline else 1)
+            d.rounded_rectangle(
+                (0, 0, w * scale - 1, h * scale - 1),
+                radius=radius * scale,
+                fill=fill_color,
+                outline=outline_color,
+                width=outline_width * scale if outline_color else 1,
+            )
             surface.photo = ImageTk.PhotoImage(im.resize((w, h), Image.Resampling.LANCZOS))
             if getattr(surface, 'background_id', None):
                 surface.itemconfig(surface.background_id, image=surface.photo)
@@ -819,6 +942,20 @@ class App:
             surface.tag_lower(surface.background_id)
             if getattr(surface, 'inner_id', None):
                 surface.itemconfigure(surface.inner_id, width=max(1, w - 2 * surface.inset), height=max(1, h - 2 * surface.inset))
+
+        def set_outline(value, width=1):
+            nonlocal outline_color, outline_width
+            outline_color = value
+            outline_width = max(1, int(width))
+            paint()
+
+        def set_fill(value):
+            nonlocal fill_color
+            fill_color = value
+            paint()
+
+        surface.set_outline = set_outline
+        surface.set_fill = set_fill
         surface.bind('<Configure>', paint)
         return surface
 
@@ -1207,6 +1344,80 @@ class App:
         self.draw_history_rail()
         self.preview.place_forget()
 
+    def history_row_motion(self, event):
+        try:
+            index = self.history_box.nearest(event.y)
+            bbox = self.history_box.bbox(index)
+        except tk.TclError:
+            return
+        if bbox is None or not bbox[1] <= event.y < bbox[1] + bbox[3]:
+            self.history_row_leave()
+            return
+        value = self.history_box.get(index)
+        if self.history_measure_font.measure(value) <= self.history_box.winfo_width() - 20:
+            self.history_row_leave()
+            return
+        if index == self.history_tooltip_index and value == self.history_tooltip_value:
+            return
+        self.history_row_leave()
+        self.history_tooltip_index = index
+        self.history_tooltip_value = value
+        self.history_tooltip_job = self.r.after(
+            140, lambda i=index, text=value: self.show_history_tooltip(i, text)
+        )
+
+    def show_history_tooltip(self, index, value):
+        self.history_tooltip_job = None
+        if index != self.history_tooltip_index or index >= self.history_box.size():
+            return
+        try:
+            bbox = self.history_box.bbox(index)
+            if bbox is None or self.history_box.get(index) != value:
+                self.history_row_leave()
+                return
+        except tk.TclError:
+            self.history_row_leave()
+            return
+
+        root_left = self.r.winfo_rootx()
+        root_right = root_left + self.r.winfo_width()
+        box_left = self.history_box.winfo_rootx()
+        box_right = box_left + self.history_box.winfo_width()
+        x = box_right + 12
+        max_width = root_right - x - 12
+        if max_width < 240:
+            x = max(root_left + 12, box_left - 332)
+            max_width = root_right - x - 12
+        max_width = max(180, max_width)
+        measured = self.history_measure_font.measure(value)
+        width = min(max(320, measured + 28), max_width)
+        wrap_width = max(150, width - 28)
+        lines = max(1, math.ceil(measured / wrap_width))
+        height = min(170, max(62, 33 + lines * 17))
+        self.history_tooltip_text.configure(text=value, wraplength=wrap_width)
+        self.history_tooltip.configure(width=width, height=height)
+
+        row_center_y = self.history_box.winfo_rooty() + bbox[1] + bbox[3] / 2
+        y = round(row_center_y - height / 2)
+        root_top = self.r.winfo_rooty()
+        y = max(root_top + 8, min(y, root_top + self.r.winfo_height() - height - 8))
+        self.history_tooltip.place(
+            x=x - root_left, y=y - root_top, width=width, height=height
+        )
+        tk.Misc.tkraise(self.history_tooltip)
+
+    def history_row_leave(self, _event=None):
+        if self.history_tooltip_job is not None:
+            try:
+                self.r.after_cancel(self.history_tooltip_job)
+            except tk.TclError:
+                pass
+            self.history_tooltip_job = None
+        self.history_tooltip_index = None
+        self.history_tooltip_value = None
+        if hasattr(self, 'history_tooltip'):
+            self.history_tooltip.place_forget()
+
     def history_click(self, event):
         if self.spinning:
             return
@@ -1240,6 +1451,7 @@ class App:
     def clear(self):
         if self.spinning:
             return
+        self.stop_result_glow()
         self.save_action()
         self.set_items('')
         self.result_state = 'placeholder'
@@ -1271,7 +1483,7 @@ class App:
         c = self.canvas
         w = max(c.winfo_width(), 280)
         h = max(c.winfo_height(), 280)
-        d = max(180, min(w, h) - 58)
+        d = max(180, min(w, h) - 26)
         scale = 2
         key = (tuple(self.items), d, self.language if len(self.items) < 2 else None)
         if getattr(self, 'wheel_cache_key', None) != key:
@@ -1343,7 +1555,8 @@ class App:
         resample = Image.Resampling.BILINEAR if self.spinning else Image.Resampling.BICUBIC
         im = self.wheel_base.rotate(-self.angle, resample=resample, fillcolor=PANEL)
         self.wheel_photo = ImageTk.PhotoImage(im)
-        pos = (w / 2, h / 2 + 20)
+        pos = (w / 2, h / 2 + 14)
+        self.wheel_hitbox = (pos[0], pos[1], d / 2)
         if getattr(self, 'wheel_image_id', None):
             c.coords(self.wheel_image_id, *pos)
             c.itemconfig(self.wheel_image_id, image=self.wheel_photo)
@@ -1360,6 +1573,7 @@ class App:
     def spin(self):
         if self.spinning or len(self.items) < 2:
             return
+        self.stop_result_glow()
         self.spinning = True
         self.spin_items = list(self.items)
         self.remove_on_spin = self.remove.get()
@@ -1408,7 +1622,7 @@ class App:
             self.spinning = False
             self.text.config(state='normal')
             from datetime import datetime
-            stamp = datetime.now().strftime('%H:%M:%S')
+            stamp = datetime.now().strftime('%d/%m %H:%M:%S')
             row = f'{stamp}   ·   {winner}'
             self.history.insert(0, row)
             self.history = self.history[:100]
@@ -1434,6 +1648,7 @@ class App:
                 self.play_result()
             self.update_list_nav()
             self.save_items()
+            self.start_result_glow()
 
 if __name__ == '__main__':
     root = tk.Tk()
