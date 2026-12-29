@@ -544,7 +544,7 @@ class App:
         d = ImageDraw.Draw(im)
         sc = lambda xy: tuple((int(v * s) for v in xy))
         d.polygon([sc(p) for p in ((5, 2), (43, 2), (24, 46))], fill='#45405b')
-        d.polygon([sc(p) for p in ((10, 7), (38, 7), (24, 41))], fill=ACCENT)
+        d.polygon([sc(p) for p in ((10.32, 5.5), (37.68, 5.5), (24, 37.17))], fill=ACCENT)
         return im.resize((48, 60), Image.Resampling.LANCZOS)
 
     def t(self, key, **values):
